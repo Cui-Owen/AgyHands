@@ -34,7 +34,7 @@
 - **Multi-Account Quota Failover (`CODEX_HOME` & `CLAUDE_CONFIG_DIR`)**: Register two or more official Codex / Claude accounts. When an account hits a `429` / usage limit, AgyHands parses the reset window, cools down that account, and **transparently retries on the next healthy account** if zero mutating tool calls occurred (if edits already began, it cools down the exhausted account safely without double-applying writes).
 - **Mixed-Engine Parallel Batches**: Dispatch up to **100** concurrent subtasks in a single `worker_run_batch` call—e.g. Codex refactors modules A & B while Claude Code runs a fresh read-only `reviewer` audit—followed by **one shared `verify_cmd`** run on the host after all subtasks succeed.
 - **Lean & Fast Claude Execution**: Automatically passes `--strict-mcp-config --no-chrome` to Claude Code worker subprocesses so workers do not recursively spawn MCP servers or bloat prompt caches (cutting cold read-only context overhead dramatically).
-- **Zero Third-Party Dependencies**: Pure Python 3.11+ standard library (`tomllib`, `concurrent.futures`, `unittest`), bundled with Antigravity routing rules (`rules/AGENTS.md`) and a companion CLI (`agy-hands`).
+- **Zero Third-Party Dependencies & Explicit-Only Routing**: Pure Python 3.11+ standard library (`tomllib`, `concurrent.futures`, `unittest`), bundled with strict explicit-only Antigravity routing rules (`rules/AGENTS.md`—never burns your Codex/Claude quota unless you explicitly request it) and a companion CLI (`agy-hands`).
 
 ---
 

@@ -34,7 +34,7 @@
 - **多账号额度耗尽自动切换（`CODEX_HOME` / `CLAUDE_CONFIG_DIR`）**：支持配置多个官方账号目录。遇到 `429` / `usage limit` 时自动解析冷却时长、冻结耗尽账号，并在**尚未发生写操作**的前提下自动切换至下一个健康账号无缝重试；若中途已发生修改则安全冷却不重复落盘，后续任务直接走备用账号。
 - **Codex + Claude 混合并发批处理**：单次 `worker_run_batch` 最多同时派发 **100** 个子任务，支持同一批次内混排后端（例如 Codex 并行重构模块 A/B，Claude Code 同步以 `reviewer` 角色独立只读审查），全部完成后宿主机仅运行**一次共享 `verify_cmd`**。
 - **Claude 子进程瘦身隔离**：默认启用 `--strict-mcp-config --no-chrome`，防止子进程递归拉起 MCP 服务与上下文膨胀，冷启动实测仅约 2.5 秒。
-- **零第三方依赖**：纯 Python 3.11+ 标准库实现，自带 Antigravity 主路由规则（`rules/AGENTS.md`）与配套命令行工具 `agy-hands`。
+- **零第三方依赖 + 严格显式触发**：纯 Python 3.11+ 标准库实现，自带保守型 Antigravity 路由规则（`rules/AGENTS.md`，默认绝不私自调用，仅在你明确点名 Codex / Claude / AgyHands 时触发，避免误改与额度浪费）以及配套命令行工具 `agy-hands`。
 
 ---
 
