@@ -10,10 +10,59 @@ import subprocess
 import threading
 import time
 
+from __init__ import VERSION
 from config import PLUGIN_ROOT, kill_process_tree, normalize_sandbox
 from pool import is_quota_error
 
 NON_MUTATING_ITEMS = frozenset({"agentMessage", "reasoning", "userMessage", "plan", "systemMessage"})
+
+_CODEX_USAGE_FIELDS = (
+    ("input_tokens", ("inputTokens", "input_tokens")),
+    ("cached_input_tokens", ("cachedInputTokens", "cached_input_tokens")),
+    ("output_tokens", ("outputTokens", "output_tokens")),
+    ("reasoning_output_tokens", ("reasoningOutputTokens", "reasoning_output_tokens")),
+    ("total_tokens", ("totalTokens", "total_tokens")),
+)
+
+
+def _usage_breakdown(raw) -> dict | None:
+    """Normalize one camelCase/snake_case Codex token breakdown into snake_case ints."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict = {}
+    for key, aliases in _CODEX_USAGE_FIELDS:
+        for alias in aliases:
+            if raw.get(alias) is not None:
+                try:
+                    out[key] = int(raw[alias])
+                except (TypeError, ValueError):
+                    pass
+                break
+    if not out:
+        return None
+    if "total_tokens" not in out:
+        out["total_tokens"] = out.get("input_tokens", 0) + out.get("output_tokens", 0)
+    return out
+
+
+def _turn_usage(raw, baseline: dict | None) -> tuple[dict | None, dict | None]:
+    """Return (turn_usage, baseline) from a tokenUsage payload.
+
+    Codex reports thread-cumulative ``total`` plus the latest request's ``last``.
+    The first notification of a turn fixes ``baseline = total - last`` (usage before
+    this turn), so resumed threads only count this turn's tokens.
+    """
+    if not isinstance(raw, dict):
+        return None, baseline
+    total = _usage_breakdown(raw.get("total") or raw.get("total_token_usage"))
+    last = _usage_breakdown(raw.get("last") or raw.get("last_token_usage"))
+    if total is None:
+        flat = _usage_breakdown(raw)
+        return flat, baseline
+    if baseline is None:
+        baseline = {k: v - (last or {}).get(k, 0) for k, v in total.items()} if last else {k: 0 for k in total}
+    turn = {k: max(0, v - baseline.get(k, 0)) for k, v in total.items()}
+    return turn, baseline
 
 
 class AppServerClient:
@@ -64,7 +113,7 @@ class AppServerClient:
             res = self.request(
                 "initialize",
                 {
-                    "clientInfo": {"title": "AgyHands", "name": "agy-hands", "version": "1.0.0"},
+                    "clientInfo": {"title": "AgyHands", "name": "agy-hands", "version": VERSION},
                     "capabilities": {
                         "experimentalApi": False,
                         "optOutNotificationMethods": [
@@ -238,6 +287,9 @@ class AppServerClient:
         q = None
         dispatched = False
         mutated = False
+        tool_calls = 0
+        token_usage: dict | None = None
+        usage_baseline: dict | None = None
         try:
             if thread_id:
                 q = self._register_thread(thread_id)
@@ -345,17 +397,37 @@ class AppServerClient:
                     item_type = item.get("type")
                     if item_type and item_type not in NON_MUTATING_ITEMS:
                         mutated = True
+                        tool_calls += 1
                     if item_type == "agentMessage":
                         text = item.get("text")
                         if not text and isinstance(item.get("content"), list):
                             text = "".join(c.get("text", "") for c in item["content"] if isinstance(c, dict))
                         if text:
                             last_msg = text
+                elif method == "thread/tokenUsage/updated":
+                    ev_turn_id = ev_params.get("turnId")
+                    if ev_turn_id and turn_id and ev_turn_id != turn_id:
+                        continue
+                    parsed, usage_baseline = _turn_usage(
+                        ev_params.get("tokenUsage") or ev_params.get("token_usage"), usage_baseline
+                    )
+                    if parsed:
+                        token_usage = parsed
                 elif method == "turn/completed":
                     ev_turn = ev_params.get("turn") or {}
                     if not turn_id or ev_turn.get("id") == turn_id:
                         turn_status = ev_turn.get("status")
                         turn_error = ev_turn.get("error")
+                        for raw_usage in (
+                            ev_turn.get("tokenUsage"),
+                            ev_turn.get("usage"),
+                            ev_params.get("tokenUsage"),
+                            ev_params.get("usage"),
+                        ):
+                            parsed, usage_baseline = _turn_usage(raw_usage, usage_baseline)
+                            if parsed:
+                                token_usage = parsed
+                                break
                         break
 
             err_msg = (
@@ -377,6 +449,9 @@ class AppServerClient:
                 "error_text": err_msg,
                 "quota_exceeded": quota_hit,
                 "mutated": mutated,
+                "tool_calls": tool_calls,
+                "num_turns": max(1, tool_calls + 1),
+                "usage": token_usage or {},
                 "reply": last_msg.strip(),
                 "dispatched": dispatched,
                 "foreign_events": foreign_events,

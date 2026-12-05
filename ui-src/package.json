@@ -1,0 +1,14 @@
+{
+  "name": "agy-hands-dashboard",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Build-time sources for the AgyHands MCP App dashboard (bundled into ../ui/dashboard.html).",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "esbuild": "^0.28.2"
+  }
+}

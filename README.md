@@ -34,7 +34,8 @@
 - **Multi-Account Quota Failover (`CODEX_HOME` & `CLAUDE_CONFIG_DIR`)**: Register two or more official Codex / Claude accounts. When an account hits a `429` / usage limit, AgyHands parses the reset window, cools down that account, and **transparently retries on the next healthy account** if zero mutating tool calls occurred (if edits already began, it cools down the exhausted account safely without double-applying writes).
 - **Mixed-Engine Parallel Batches**: Dispatch up to **100** concurrent subtasks in a single `worker_run_batch` call—e.g. Codex refactors modules A & B while Claude Code runs a fresh read-only `reviewer` audit—followed by **one shared `verify_cmd`** run on the host after all subtasks succeed.
 - **Lean & Fast Claude Execution**: Automatically passes `--strict-mcp-config --no-chrome` to Claude Code worker subprocesses so workers do not recursively spawn MCP servers or bloat prompt caches (cutting cold read-only context overhead dramatically).
-- **Zero Third-Party Dependencies & Explicit-Only Routing**: Pure Python 3.11+ standard library (`tomllib`, `concurrent.futures`, `unittest`), bundled with strict explicit-only Antigravity routing rules (`rules/AGENTS.md`—never burns your Codex/Claude quota unless you explicitly request it) and a companion CLI (`agy-hands`).
+- **Native Visual Dashboard (MCP App · SEP-1865) & Savings Ledger**: Built-in interactive dashboard (`worker_open_dashboard`) available directly in Antigravity's **Side Pane (`+` menu)**, **Global Sidebar**, and **Inline Chat**. Automatically logs every offloaded run to `~/.agy-hands/usage_ledger.jsonl`, tracks Codex/Claude real token & turn usage, estimates Antigravity turns & input tokens saved against configurable $C_0$, and lets you inspect or reset account cooldowns with one click.
+- **Zero Third-Party Dependencies & Explicit-Only Routing**: Pure Python 3.11+ standard library (`tomllib`, `concurrent.futures`, `unittest`) with a prebuilt single-file HTML dashboard (`ui/dashboard.html`), bundled with strict explicit-only Antigravity routing rules (`rules/AGENTS.md`—never burns your Codex/Claude quota unless you explicitly request it) and a companion CLI (`agy-hands`).
 
 ---
 
@@ -122,6 +123,20 @@ Then open Antigravity **Customizations / Plugins** and enable **AgyHands**.
 
 ---
 
+## Visual Analytics Dashboard (Native Antigravity MCP App)
+
+AgyHands ships a self-contained **MCP App** (`ui://agy-hands/dashboard.html`) powered by `@modelcontextprotocol/ext-apps` (zero external network/CDN calls, automatic light/dark host theming). Open it anytime from Antigravity's **Side Pane (`+` menu → AgyHands)**, the **left Sidebar**, or by asking *"open the AgyHands dashboard"*:
+
+- **AGY Savings KPIs**: Offloaded tasks, estimated Antigravity Brain turns avoided, estimated input tokens saved (with live $C_0$ baseline selector: `20k` / `40k` / `80k` / `120k`), and quota failovers rescued.
+- **Live Dual-Engine Pool & Role Matrix**: Real-time `READY` / `COOLDOWN` countdowns, one-click **Reset Cooldowns**, live **Cross-Backend Fallback** toggle, and active `worker` / `explorer` / `reviewer` model & effort mappings.
+- **Daily Offloads & Ledger**: Inline SVG stacked bar + backend split donut charts, plus a filterable execution ledger.
+
+<p align="center">
+  <img src="docs/images/dashboard-preview.png" width="100%" alt="AgyHands Native Antigravity MCP App Dashboard showing AGY Savings KPIs, Dual-Engine Pool, Inline SVG Charts, and Execution Ledger" />
+</p>
+
+---
+
 ## Multi-Account Configuration (`~/.agy-hands/settings.json`)
 
 User settings in `~/.agy-hands/settings.json` override the plugin defaults and survive `git pull` updates cleanly:
@@ -172,6 +187,7 @@ User settings in `~/.agy-hands/settings.json` override the plugin defaults and s
 | `worker_run_batch` | Run 1–100 independent subtasks concurrently (can mix Codex & Claude) | `workspace`, `tasks[]`, `verify_cmd`, `max_concurrency`, `timeout_seconds`, `background`, `include_git` |
 | `worker_get_result` | Blocking wait (`wait_seconds <= 560`), full detail, or workspace recovery | `run_id`, `task_id` (`"task"` / subtask id / `"@batch"`), `brief`, `wait_seconds`, or `workspace` alone |
 | `worker_pool_status` | Inspect CLI health, account cooldowns, failover log, or reset cooldowns | `reset_cooldown`, `backend`, `account` |
+| `worker_open_dashboard` | Open the native interactive MCP App analytics & pool dashboard (Side Pane / Sidebar / Inline) | `days`, `baseline_ctx_k`, `backend` |
 
 ### Unified Role Profiles (`examples/agents/*.toml`)
 
@@ -187,6 +203,7 @@ AgyHands searches `~/.agy-hands/agents/<agent>.toml`, then `~/.codex/agents/<age
 
 ```bash
 agy-hands doctor                           # Check Python, Codex CLI, Claude CLI, accounts, MCP config
+agy-hands stats [--days 30] [--baseline-k 40] # Print AGY savings & dual-engine ledger summary
 agy-hands accounts                         # Show account pool readiness & active cooldown timers
 agy-hands login-codex <id> [--label ...]   # Official OAuth login into isolated ~/.codex-accounts/<id>
 agy-hands login-claude <id> [--label ...]  # Official OAuth login into isolated ~/.claude-accounts/<id>

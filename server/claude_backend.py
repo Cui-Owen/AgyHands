@@ -94,6 +94,22 @@ def _parse_claude_json(stdout_text: str) -> dict | None:
     return None
 
 
+def _extract_claude_usage(data: dict) -> dict:
+    """Normalize token/cost metrics from Claude CLI JSON output (missing fields -> 0)."""
+    raw = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    usage: dict = {}
+    for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
+        try:
+            usage[key] = int(raw.get(key) or 0)
+        except (TypeError, ValueError):
+            usage[key] = 0
+    try:
+        usage["total_cost_usd"] = round(float(data.get("total_cost_usd") or 0.0), 6)
+    except (TypeError, ValueError):
+        usage["total_cost_usd"] = 0.0
+    return usage
+
+
 def run_claude_turn(
     *,
     cli: str,
@@ -226,6 +242,7 @@ def run_claude_turn(
         "mutated": mutated,
         "reply": "" if is_err else result_text,
         "num_turns": num_turns,
+        "usage": _extract_claude_usage(data),
         "permission_denials": data.get("permission_denials") or [],
         "startup_ms": startup_ms,
         "executor_ms": executor_ms,

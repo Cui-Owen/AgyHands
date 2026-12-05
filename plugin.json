@@ -1,7 +1,7 @@
 {
   "name": "agy-hands",
   "displayName": "AgyHands",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Antigravity as the Brain; local Codex CLI (multi-account quota failover) and Claude Code CLI as concurrent, verified Hands over pure stdio MCP.",
   "logo": "assets/logo.svg",
   "author": {

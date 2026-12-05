@@ -22,6 +22,7 @@ from config import (  # noqa: E402
     find_codex_cli,
     load_settings,
 )
+from ledger import default_ledger_file, summarize_ledger  # noqa: E402
 
 
 def _probe_version(cli: str | None) -> str | None:
@@ -201,6 +202,63 @@ def cmd_test(args) -> int:
     return rc
 
 
+def _fmt_num(n) -> str:
+    n = float(n or 0)
+    for div, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(n) >= div:
+            return f"{n / div:.1f}{suffix}"
+    return f"{n:g}"
+
+
+def cmd_stats(args) -> int:
+    if args.days < 0 or not 10 <= args.baseline_k <= 200:
+        print("Error: --days must be >= 0 and --baseline-k must be within 10..200", file=sys.stderr)
+        return 2
+    summary = summarize_ledger(
+        days=args.days or None,
+        baseline_ctx_tokens=args.baseline_k * 1000,
+        backend_filter=None if args.backend == "all" else args.backend,
+    )
+    summary = {"version": VERSION, "ledger_file": str(default_ledger_file()), **summary}
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+
+    k = summary["kpis"]
+    window = f"last {summary['days']} days" if summary["days"] else "all time"
+    pass_rate = "n/a" if k["verify_pass_rate"] is None else f"{k['verify_pass_rate'] * 100:.0f}%"
+    print(f"=== AgyHands v{VERSION} Usage Stats ({window}, backend={summary['backend_filter']}) ===")
+    print(f"Ledger            : {summary['ledger_file']}")
+    print(f"Baseline C0       : {args.baseline_k}k tokens (+{summary['delta_per_turn']} per extra Brain turn)")
+    print()
+    print(f"Tasks offloaded   : {k['total_tasks']} (completed {k['completed_tasks']}, failed {k['failed_tasks']}, blocked {k['blocked_tasks']})")
+    print(f"Verification      : {k['verified_tasks']} verified, {k['verify_failed_tasks']} failed (pass rate {pass_rate})")
+    print(f"Quota failovers   : {k['failover_saves']} tasks rescued ({k['failover_events']} failover events)")
+    print(f"AGY turns saved   : ~{k['total_saved_turns']:g}")
+    print(f"AGY input saved   : ~{_fmt_num(k['total_saved_input_tokens'])} tokens ({k['avg_saving_ratio'] * 100:.0f}% of direct-execution estimate)")
+    print(f"External tokens   : {_fmt_num(k['external_tokens_total'])} (Claude cost ${k['claude_cost_usd']:.4f})")
+    print()
+    print("Backend breakdown :")
+    for b, info in summary["by_backend"].items():
+        print(
+            f"  {b:7s} tasks={info['tasks']:<4d} ok={info['completed']:<4d} failed={info['failed']:<4d} "
+            f"avg={info['avg_ms'] / 1000:.1f}s tokens={_fmt_num(info['tokens'])} saved={_fmt_num(info['saved_input_tokens'])}"
+        )
+    runs = summary["recent_runs"][: args.limit]
+    print()
+    if not runs:
+        print("Recent runs       : none recorded yet — dispatch a task via worker_run_task to start the ledger.")
+        return 0
+    print(f"Recent runs (latest {len(runs)}):")
+    for r in runs:
+        print(
+            f"  {str(r.get('ts', ''))[:19]:19s} {str(r.get('backend')):6s} {str(r.get('account')):12s} "
+            f"{str(r.get('status')):9s} turns={r.get('num_turns', 1):<3} saved={_fmt_num(r['saved_input_tokens']):>6s}  "
+            f"{str(r.get('task_preview') or '')[:60]}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agy-hands", description="AgyHands CLI — Antigravity Brain + Codex & Claude Hands")
     p.add_argument("--version", action="version", version=f"agy-hands {VERSION}")
@@ -230,6 +288,14 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--backend", choices=["codex", "claude"], default=None)
     rc.add_argument("--account", default=None)
     rc.set_defaults(func=cmd_reset_cooldown)
+
+    st = sub.add_parser("stats", help="Show offload usage, failovers, and estimated AGY turns/tokens saved")
+    st.add_argument("--days", type=int, default=30, help="Window in days (0 = all time; default 30)")
+    st.add_argument("--baseline-k", type=int, default=40, help="Assumed AGY Brain context C0 in k tokens (default 40)")
+    st.add_argument("--backend", choices=["all", "codex", "claude"], default="all")
+    st.add_argument("--limit", type=int, default=10, help="Recent runs to list (default 10)")
+    st.add_argument("--json", action="store_true", help="Emit JSON output")
+    st.set_defaults(func=cmd_stats)
 
     t = sub.add_parser("test", help="Run a live read-only smoke test against Codex and/or Claude")
     t.add_argument("--backend", choices=["auto", "codex", "claude", "both"], default="both")

@@ -8,3 +8,4 @@ mcp_config.json
 *.local.json
 dist/
 build/
+ui-src/node_modules/

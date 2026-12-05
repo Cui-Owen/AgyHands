@@ -56,7 +56,7 @@ if [[ -n "$FROM_LOCAL" ]]; then
     echo "==> Syncing from local checkout: $SRC_DIR -> $PLUGIN_DIR"
     rm -rf "$PLUGIN_DIR"
     mkdir -p "$PLUGIN_DIR"
-    tar -C "$SRC_DIR" --exclude='.git' --exclude='__pycache__' --exclude='mcp_config.json' -cf - . | tar -C "$PLUGIN_DIR" -xf -
+    tar -C "$SRC_DIR" --exclude='.git' --exclude='__pycache__' --exclude='mcp_config.json' --exclude='node_modules' --exclude='ui-src/node_modules' -cf - . | tar -C "$PLUGIN_DIR" -xf -
   fi
 else
   if [[ -d "$PLUGIN_DIR/.git" ]]; then

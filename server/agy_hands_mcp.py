@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -24,8 +25,10 @@ from config import (  # noqa: E402
     BACKENDS,
     CONCRETE_BACKENDS,
     EFFORTS,
+    PLUGIN_ROOT,
     SANDBOXES,
     SPEED_TIERS,
+    USER_SETTINGS_FILE,
     diagnostic,
     find_claude_cli,
     find_codex_cli,
@@ -35,12 +38,20 @@ from config import (  # noqa: E402
     run_verify_cmd,
     validate_workspace,
 )
+from ledger import default_ledger_file, record_task_usage, summarize_ledger  # noqa: E402
 from pool import AccountPool, is_quota_error, parse_retry_after_seconds  # noqa: E402
 
 TOOL_SINGLE = "worker_run_task"
 TOOL_BATCH = "worker_run_batch"
 TOOL_GET_RESULT = "worker_get_result"
 TOOL_POOL_STATUS = "worker_pool_status"
+TOOL_OPEN_DASHBOARD = "worker_open_dashboard"
+TOOL_APP_DATA = "app_get_dashboard_data"
+TOOL_APP_MANAGE = "app_manage_pool"
+
+DASHBOARD_URI = "ui://agy-hands/dashboard.html"
+APP_MIME_TYPE = "text/html;profile=mcp-app"
+DASHBOARD_ROLES = ("worker", "explorer", "reviewer")
 
 MAX_BATCH_TASKS = 100
 MAX_REQUEST_SECONDS = 560  # Strictly below MCP timeoutSeconds=600
@@ -259,6 +270,96 @@ TOOL_POOL_STATUS_DEF = {
     },
 }
 
+DASHBOARD_PROPS = {
+    "days": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 365,
+        "default": 30,
+        "description": "Analytics window in days (default 30; 365 = all retained history).",
+    },
+    "baseline_ctx_k": {
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 200,
+        "default": 40,
+        "description": "Assumed Antigravity Brain context size C0 in thousands of tokens (default 40).",
+    },
+    "backend": {
+        "type": "string",
+        "enum": ["all", "codex", "claude"],
+        "default": "all",
+        "description": "Restrict usage analytics to one backend (default 'all').",
+    },
+}
+
+TOOL_OPEN_DASHBOARD_DEF = {
+    "name": TOOL_OPEN_DASHBOARD,
+    "title": "AgyHands Dashboard",
+    "description": "Open the interactive AgyHands dashboard: dual-engine pool health, quota cooldowns, role matrix, and estimated Antigravity turns/tokens saved by offloading. All arguments are optional.",
+    "inputSchema": {
+        "type": "object",
+        "properties": dict(DASHBOARD_PROPS),
+        "additionalProperties": False,
+    },
+    "_meta": {
+        "ui": {"resourceUri": DASHBOARD_URI},
+        "com.google.antigravity/ui": {
+            "entrypoints": [
+                {"type": "aux_pane", "title": "AgyHands"},
+                {"type": "global", "title": "AgyHands"},
+            ]
+        },
+    },
+}
+
+TOOL_APP_DATA_DEF = {
+    "name": TOOL_APP_DATA,
+    "description": "App-only: fetch refreshed AgyHands dashboard data (pool, usage stats, roles).",
+    "inputSchema": {
+        "type": "object",
+        "properties": dict(DASHBOARD_PROPS),
+        "additionalProperties": False,
+    },
+    "_meta": {"ui": {"resourceUri": DASHBOARD_URI, "visibility": ["app"]}},
+}
+
+TOOL_APP_MANAGE_DEF = {
+    "name": TOOL_APP_MANAGE,
+    "description": "App-only: reset quota cooldowns or toggle cross-backend fallback, then return refreshed dashboard data.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["reset_cooldown", "toggle_cross_fallback"]},
+            "backend": {"type": "string", "enum": list(CONCRETE_BACKENDS)},
+            "account": {"type": "string", "minLength": 1, "maxLength": 64},
+            "days": DASHBOARD_PROPS["days"],
+            "baseline_ctx_k": DASHBOARD_PROPS["baseline_ctx_k"],
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+    "_meta": {"ui": {"resourceUri": DASHBOARD_URI, "visibility": ["app"]}},
+}
+
+DASHBOARD_RESOURCE = {
+    "uri": DASHBOARD_URI,
+    "name": "AgyHands Dashboard",
+    "description": "Interactive dual-engine pool monitor and AGY usage savings analytics",
+    "mimeType": APP_MIME_TYPE,
+    "_meta": {"ui": {"prefersBorder": False}},
+}
+
+ALL_TOOL_DEFS = [
+    TOOL_SINGLE_DEF,
+    TOOL_BATCH_DEF,
+    TOOL_GET_RESULT_DEF,
+    TOOL_POOL_STATUS_DEF,
+    TOOL_OPEN_DASHBOARD_DEF,
+    TOOL_APP_DATA_DEF,
+    TOOL_APP_MANAGE_DEF,
+]
+
 
 def build_prompt(task: str, files_hint: list[str] | None) -> str:
     parts = [
@@ -390,6 +491,7 @@ def run_task(
     task_id: str | None = None,
     deadline: float | None = None,
     settings_override: dict | None = None,
+    batch_size: int = 1,
 ) -> dict:
     started = time.monotonic()
     settings = settings_override if settings_override is not None else load_settings()
@@ -411,6 +513,8 @@ def run_task(
         receipt["id"] = task_id
 
     locked_sid = None
+    turn_res = None
+    failover_events: list[dict] = []
     try:
         ws = validate_workspace(workspace)
         receipt["workspace"] = str(ws)
@@ -490,8 +594,6 @@ def run_task(
                 delegated_checks
             )
 
-        failover_events: list[dict] = []
-        turn_res = None
         chosen_backend = None
         chosen_account = None
 
@@ -649,7 +751,41 @@ def run_task(
                 ACTIVE_SESSIONS.discard(locked_sid)
 
     receipt["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+    if turn_res is not None:
+        _record_ledger(receipt, turn_res, failover_events, task, batch_size)
     return receipt
+
+
+def _record_ledger(receipt: dict, turn_res: dict, failover_events: list[dict], task, batch_size) -> None:
+    """Persist one usage record for a dispatched task. Never raises."""
+    try:
+        tool_calls = turn_res.get("tool_calls")
+        record_task_usage(
+            {
+                "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "backend": receipt.get("backend"),
+                "account": receipt.get("account"),
+                "account_label": receipt.get("account_label"),
+                "agent": receipt.get("agent"),
+                "model": receipt.get("model"),
+                "reasoning_effort": receipt.get("reasoning_effort"),
+                "sandbox": receipt.get("sandbox"),
+                "status": receipt.get("status"),
+                "verification_status": receipt.get("verification_status"),
+                "elapsed_ms": receipt.get("elapsed_ms", 0),
+                "executor_ms": receipt.get("executor_ms", 0),
+                "num_turns": max(1, int(turn_res.get("num_turns") or 1)),
+                "tool_calls": int(tool_calls) if tool_calls is not None else None,
+                "usage": turn_res.get("usage") or {},
+                "failover_count": len(failover_events),
+                "failover_from": failover_events[0]["from"] if failover_events else None,
+                "batch_size": max(1, int(batch_size or 1)),
+                "workspace_name": Path(receipt.get("workspace") or "").name,
+                "task_preview": make_one_line(task if isinstance(task, str) else "", 100),
+            }
+        )
+    except Exception:
+        pass
 
 
 def compact_receipt(rec: dict) -> dict:
@@ -742,6 +878,7 @@ def run_batch(
             task_id=label,
             deadline=item_deadline,
             settings_override=settings_override,
+            batch_size=len(prepared),
         )
         return idx, label, compact_receipt(rec), rec
 
@@ -883,19 +1020,185 @@ def submit(name: str, args: dict, background: bool) -> dict:
     return {"run_id": run_id, **job["receipt"]}
 
 
+def _resolve_roles(settings: dict) -> dict:
+    """Resolve the effective model/effort/sandbox matrix per backend and built-in role."""
+    roles: dict = {}
+    for backend in CONCRETE_BACKENDS:
+        accounts = [a for a in (settings.get(backend) or {}).get("accounts", []) if a.get("enabled", True)]
+        account = accounts[0] if accounts else None
+        rows: dict = {}
+        for role in DASHBOARD_ROLES:
+            try:
+                exec_opts, eff_speed, eff_sandbox, _ = resolve_execution_config(
+                    backend=backend,
+                    agent_name=role,
+                    sandbox=None,
+                    model=None,
+                    effort=None,
+                    speed=None,
+                    settings=settings,
+                    account=account,
+                )
+                rows[role] = {
+                    "model": exec_opts["model"] or "cli default",
+                    "reasoning_effort": exec_opts["effort"] or "cli default",
+                    "sandbox": eff_sandbox,
+                    "speed": (eff_speed or "inherit") if backend == "codex" else None,
+                }
+            except Exception as exc:
+                rows[role] = {"error": make_one_line(str(exc), 120)}
+        roles[backend] = rows
+    return roles
+
+
+def _settings_summary(settings: dict) -> dict:
+    summary = {
+        "default_backend": settings.get("default_backend", "auto"),
+        "auto_order": settings.get("auto_order", ["codex", "claude"]),
+        "cross_backend_fallback": bool(settings.get("cross_backend_fallback", False)),
+        "defaults_from": settings.get("defaults_from", "worker"),
+        "user_settings_file": str(USER_SETTINGS_FILE),
+        "ledger_file": str(default_ledger_file()),
+    }
+    for backend in CONCRETE_BACKENDS:
+        sec = settings.get(backend) or {}
+        accounts = sec.get("accounts", [])
+        summary[backend] = {
+            "accounts": len(accounts),
+            "enabled_accounts": sum(1 for a in accounts if a.get("enabled", True)),
+            "cooldown_seconds": int(sec.get("cooldown_seconds", 1800)),
+            "failover_on_quota": bool(sec.get("failover_on_quota", True)),
+        }
+    return summary
+
+
+def build_dashboard_payload(
+    days: int = 30,
+    baseline_ctx_k: int = 40,
+    backend: str = "all",
+    settings: dict | None = None,
+) -> dict:
+    settings = settings if settings is not None else load_settings()
+    return {
+        "version": VERSION,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "filters": {"days": days, "baseline_ctx_k": baseline_ctx_k, "backend": backend},
+        "pool": POOL.status_report(settings),
+        "stats": summarize_ledger(
+            days=days,
+            baseline_ctx_tokens=baseline_ctx_k * 1000,
+            backend_filter=None if backend == "all" else backend,
+        ),
+        "roles": _resolve_roles(settings),
+        "settings_summary": _settings_summary(settings),
+    }
+
+
+def _fmt_tokens(n: int | float) -> str:
+    n = float(n or 0)
+    for div, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(n) >= div:
+            return f"{n / div:.1f}{suffix}"
+    return str(int(n))
+
+
+def dashboard_text_summary(payload: dict) -> str:
+    stats = payload["stats"]
+    k = stats["kpis"]
+    window = f"{stats['days']}d" if stats.get("days") else "all time"
+    pool_bits = []
+    for b in CONCRETE_BACKENDS:
+        info = payload["pool"]["backends"].get(b) or {}
+        accs = info.get("accounts", [])
+        ready = sum(1 for a in accs if a.get("state") == "ready")
+        cli = "" if info.get("cli_available") else " (CLI missing)"
+        pool_bits.append(f"{b} {ready}/{len(accs)} ready{cli}")
+    return (
+        f"AgyHands v{payload['version']} dashboard ({window}, C0={stats['baseline_ctx_tokens'] // 1000}k): "
+        f"{k['total_tasks']} tasks offloaded ({k['completed_tasks']} completed, {k['failed_tasks']} failed) | "
+        f"est. {k['total_saved_turns']:g} AGY turns & {_fmt_tokens(k['total_saved_input_tokens'])} input tokens saved "
+        f"({round(k['avg_saving_ratio'] * 100)}%) | {k['failover_saves']} quota failover saves | "
+        f"pool: {', '.join(pool_bits)} | cross-backend fallback "
+        f"{'on' if payload['pool'].get('cross_backend_fallback') else 'off'}."
+    )
+
+
+def _parse_dashboard_args(args: dict, extra: set[str] = frozenset()) -> tuple[int, int, str]:
+    if set(args) - set(DASHBOARD_PROPS) - set(extra):
+        raise ValueError("Invalid dashboard arguments")
+    days = args.get("days", 30)
+    baseline_k = args.get("baseline_ctx_k", 40)
+    backend = args.get("backend", "all")
+    if type(days) is not int or not 1 <= days <= 365:
+        raise ValueError("days must be an integer between 1 and 365")
+    if type(baseline_k) is not int or not 10 <= baseline_k <= 200:
+        raise ValueError("baseline_ctx_k must be an integer between 10 and 200")
+    if backend not in ("all", "codex", "claude"):
+        raise ValueError("backend must be one of: all, codex, claude")
+    return days, baseline_k, backend
+
+
+def toggle_cross_fallback() -> bool:
+    """Flip cross_backend_fallback in the user settings file, preserving other keys."""
+    current = bool(load_settings().get("cross_backend_fallback", False))
+    data: dict = {}
+    if USER_SETTINGS_FILE.is_file():
+        loaded = json.loads(USER_SETTINGS_FILE.read_text("utf-8-sig"))
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{USER_SETTINGS_FILE} must contain a JSON object")
+        data = loaded
+    data["cross_backend_fallback"] = not current
+    USER_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = USER_SETTINGS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(USER_SETTINGS_FILE)
+    return bool(load_settings().get("cross_backend_fallback", False))
+
+
+def read_dashboard_html() -> str:
+    path = Path(os.environ.get("AGY_HANDS_APP_HTML") or (PLUGIN_ROOT / "ui" / "dashboard.html"))
+    try:
+        return path.read_text("utf-8")
+    except OSError:
+        return (
+            "<!doctype html><html><body style=\"font-family:sans-serif;padding:16px\">"
+            "<h3>AgyHands dashboard bundle missing</h3>"
+            "<p>Run <code>npm install &amp;&amp; node build.mjs</code> inside <code>ui-src/</code>.</p>"
+            "</body></html>"
+        )
+
+
 def dispatch(method: str, params: dict) -> dict:
     if method == "initialize":
         versions = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
         requested = params.get("protocolVersion")
         return {
             "protocolVersion": requested if requested in versions else versions[0],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": {"name": SERVER_NAME, "version": VERSION},
         }
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [TOOL_SINGLE_DEF, TOOL_BATCH_DEF, TOOL_GET_RESULT_DEF, TOOL_POOL_STATUS_DEF]}
+        return {"tools": ALL_TOOL_DEFS}
+    if method == "resources/list":
+        return {"resources": [DASHBOARD_RESOURCE]}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        uri = params.get("uri")
+        if uri != DASHBOARD_URI:
+            raise ValueError(f"Unknown resource: {uri}")
+        return {
+            "contents": [
+                {
+                    "uri": DASHBOARD_URI,
+                    "mimeType": APP_MIME_TYPE,
+                    "text": read_dashboard_html(),
+                    "_meta": {"ui": {"prefersBorder": False}},
+                }
+            ]
+        }
     if method != "tools/call":
         raise LookupError()
 
@@ -953,6 +1256,47 @@ def dispatch(method: str, params: dict) -> dict:
         payload = POOL.status_report(load_settings())
         if args.get("reset_cooldown"):
             payload["cooldowns_cleared"] = cleared
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+            "structuredContent": payload,
+            "isError": False,
+        }
+    elif name in (TOOL_OPEN_DASHBOARD, TOOL_APP_DATA):
+        days, baseline_k, backend = _parse_dashboard_args(args)
+        payload = build_dashboard_payload(days=days, baseline_ctx_k=baseline_k, backend=backend)
+        return {
+            "content": [{"type": "text", "text": dashboard_text_summary(payload)}],
+            "structuredContent": payload,
+            "isError": False,
+        }
+    elif name == TOOL_APP_MANAGE:
+        action = args.get("action")
+        if action not in ("reset_cooldown", "toggle_cross_fallback"):
+            raise ValueError("action must be one of: reset_cooldown, toggle_cross_fallback")
+        if args.get("backend") is not None and args["backend"] not in CONCRETE_BACKENDS:
+            raise ValueError("backend must be one of: codex, claude")
+        if args.get("account") is not None and not isinstance(args["account"], str):
+            raise ValueError("account must be a string")
+        days, baseline_k, _ = _parse_dashboard_args(
+            {k: v for k, v in args.items() if k in ("days", "baseline_ctx_k")}
+        )
+        if set(args) - {"action", "backend", "account", "days", "baseline_ctx_k"}:
+            raise ValueError("Invalid app_manage_pool arguments")
+        if action == "reset_cooldown":
+            cleared = POOL.reset_cooldown(backend=args.get("backend"), account_id=args.get("account"))
+            result = {"action": action, "cooldowns_cleared": cleared}
+            text = f"Cleared {cleared} active cooldown(s)."
+        else:
+            enabled = toggle_cross_fallback()
+            result = {"action": action, "cross_backend_fallback": enabled}
+            text = f"Cross-backend fallback is now {'on' if enabled else 'off'}."
+        payload = build_dashboard_payload(days=days, baseline_ctx_k=baseline_k)
+        payload["action_result"] = result
+        return {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": payload,
+            "isError": False,
+        }
     else:
         raise ValueError("Unknown tool")
 

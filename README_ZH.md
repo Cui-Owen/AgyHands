@@ -34,7 +34,8 @@
 - **多账号额度耗尽自动切换（`CODEX_HOME` / `CLAUDE_CONFIG_DIR`）**：支持配置多个官方账号目录。遇到 `429` / `usage limit` 时自动解析冷却时长、冻结耗尽账号，并在**尚未发生写操作**的前提下自动切换至下一个健康账号无缝重试；若中途已发生修改则安全冷却不重复落盘，后续任务直接走备用账号。
 - **Codex + Claude 混合并发批处理**：单次 `worker_run_batch` 最多同时派发 **100** 个子任务，支持同一批次内混排后端（例如 Codex 并行重构模块 A/B，Claude Code 同步以 `reviewer` 角色独立只读审查），全部完成后宿主机仅运行**一次共享 `verify_cmd`**。
 - **Claude 子进程瘦身隔离**：默认启用 `--strict-mcp-config --no-chrome`，防止子进程递归拉起 MCP 服务与上下文膨胀，冷启动实测仅约 2.5 秒。
-- **零第三方依赖 + 严格显式触发**：纯 Python 3.11+ 标准库实现，自带保守型 Antigravity 路由规则（`rules/AGENTS.md`，默认绝不私自调用，仅在你明确点名 Codex / Claude / AgyHands 时触发，避免误改与额度浪费）以及配套命令行工具 `agy-hands`。
+- **原生可视化统计面板（MCP App · SEP-1865）与用量节省账本**：内置单文件交互式看板（`worker_open_dashboard`），可直接从 Antigravity **右侧辅助栏（`+` 菜单）**、**左侧全局导航栏**或**对话内联**打开。自动记录每次外包任务的真实耗时、轮次与外部 Token 到 `~/.agy-hands/usage_ledger.jsonl`，动态估算替 Antigravity 节省的推理轮次与输入 Token，并支持面板内一键清冷却与切换跨引擎兜底。
+- **零第三方依赖 + 严格显式触发**：运行期纯 Python 3.11+ 标准库 + 预打包单文件 `ui/dashboard.html`，自带保守型 Antigravity 路由规则（`rules/AGENTS.md`，默认绝不私自调用，仅在你明确点名 Codex / Claude / AgyHands 时触发，避免误改与额度浪费）以及配套命令行工具 `agy-hands`。
 
 ---
 
@@ -122,6 +123,20 @@ agy-hands test --backend both
 
 ---
 
+## 原生可视化统计面板（Antigravity MCP App）
+
+AgyHands 内置基于 `@modelcontextprotocol/ext-apps` 打包的单文件 **MCP App**（`ui://agy-hands/dashboard.html`，零外链请求，自动适配 Antigravity 亮/暗主题）。随时可从 **右侧栏 `+` 菜单 → AgyHands**、**左侧全局导航栏** 或对话中直接唤起：
+
+- **AGY 用量节省总览**：展示累计外包任务数、替 Antigravity 挡掉的推理轮次、估算节省的输入 Token 与节省比例（支持实时切换基准上下文 $C_0$：`20k` / `40k` / `80k` / `120k`）以及额度自动切换挽救次数。
+- **双引擎账号池控制台与角色矩阵**：实时显示 Codex / Claude 各账号的 `READY` 与 `COOLDOWN` 倒计时，支持一键 **Reset Cooldowns** 与 **Cross-backend fallback** 开关，并列出各角色生效的模型与 `effort`。
+- **趋势图表与执行账本**：纯内联 SVG 每日外包堆叠柱状图 + 双引擎占比环形图，下方附带可按引擎筛选的任务明细流水表。
+
+<p align="center">
+  <img src="docs/images/dashboard-preview.png" width="100%" alt="AgyHands 原生 MCP App 可视化仪表盘：AGY 节省总览、双引擎账号池、内联 SVG 图表与执行账本" />
+</p>
+
+---
+
 ## 多账号与双引擎配置（`~/.agy-hands/settings.json`）
 
 用户自定义配置写在 `~/.agy-hands/settings.json` 中，优先于仓库默认配置，更新插件时不会被覆盖：
@@ -172,6 +187,7 @@ agy-hands test --backend both
 | `worker_run_batch` | 并发执行 1–100 个子任务（支持混排 Codex 与 Claude） | `workspace`, `tasks[]`, `verify_cmd`, `max_concurrency`, `timeout_seconds`, `background`, `include_git` |
 | `worker_get_result` | 服务端阻塞等待（最长 560 秒）、取详情或恢复工作区任务 | `run_id`, `task_id`（`"task"` / 子项 id / `"@batch"`）, `brief`, `wait_seconds`, 或单传 `workspace` |
 | `worker_pool_status` | 查看双引擎 CLI 状态、账号冷却剩余时间、切换记录或手动解冻 | `reset_cooldown`, `backend`, `account` |
+| `worker_open_dashboard` | 打开原生交互式 MCP App 可视化统计与账号池控制台（支持侧边栏/全屏/内联） | `days`, `baseline_ctx_k`, `backend` |
 
 ### 统一三角色模板（`examples/agents/*.toml`）
 
@@ -187,6 +203,7 @@ agy-hands test --backend both
 
 ```bash
 agy-hands doctor                           # 全面检查 Python、Codex/Claude CLI、账号与 MCP 配置
+agy-hands stats [--days 30] [--baseline-k 40] # 查看 AGY 用量节省统计与最近任务账本
 agy-hands accounts                         # 查看多账号池状态与冷却倒计时
 agy-hands login-codex <id> [--label ...]   # 官方登录独立 CODEX_HOME 账号并自动注册
 agy-hands login-claude <id> [--label ...]  # 官方登录独立 CLAUDE_CONFIG_DIR 账号并自动注册
