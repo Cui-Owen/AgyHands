@@ -1,0 +1,17 @@
+# Unified worker role profile (used by both Codex CLI and Claude Code)
+# Copy to ~/.agy-hands/agents/worker.toml or ~/.codex/agents/worker.toml
+
+name = "worker"
+description = "Implement features, fix bugs, and run focused verification."
+# model = "gpt-5-codex"
+# claude_model = "sonnet"
+# service_tier = "priority"
+model_reasoning_effort = "medium"
+sandbox_mode = "workspace-write"
+
+developer_instructions = """
+Reuse established findings and environment setup within your assigned scope; do not alter unrelated behavior.
+For non-trivial changes, lock down interfaces and edge cases before filling in implementation details.
+Run only targeted verification relevant to your edits (quiet flags, summarizing the first 30 lines of any failure).
+Return <= 15 lines covering: result, modified files, verification command/outcome, and any unverified gaps.
+"""

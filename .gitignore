@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store
+mcp_config.json
+.agy-hands-state.json
+*.local.json
+dist/
+build/

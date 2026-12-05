@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0B0E17"/>
+    </linearGradient>
+    <linearGradient id="brainGrad" x1="48" y1="22" x2="80" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="codexGrad" x1="26" y1="74" x2="54" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="claudeGrad" x1="74" y1="74" x2="102" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded tile with ~10% transparent outer margin -->
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#bgGrad)" stroke="#2A3248" stroke-width="2.5"/>
+
+  <!-- Dispatch arms from Brain to both Hands -->
+  <path d="M64 52 V64" stroke="#60A5FA" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M64 64 C64 70 42 66 42 75" stroke="#34D399" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M64 64 C64 70 86 66 86 75" stroke="#FBBF24" stroke-width="3.5" stroke-linecap="round"/>
+
+  <!-- Shared verification bridge between Hands -->
+  <path d="M54 88 H74" stroke="#64748B" stroke-width="2.5" stroke-dasharray="3 4" stroke-linecap="round"/>
+
+  <!-- Antigravity Brain node (top center diamond) -->
+  <rect x="52" y="26" width="24" height="24" rx="6" transform="rotate(45 64 38)" fill="url(#brainGrad)"/>
+  <circle cx="64" cy="38" r="4.5" fill="#0B0E17"/>
+
+  <!-- Left Hand: Codex multi-account pool (dual concentric ring) -->
+  <circle cx="42" cy="88" r="13" fill="url(#codexGrad)" fill-opacity="0.18" stroke="url(#codexGrad)" stroke-width="3"/>
+  <circle cx="42" cy="88" r="5" fill="#34D399"/>
+
+  <!-- Right Hand: Claude Code node -->
+  <circle cx="86" cy="88" r="13" fill="url(#claudeGrad)" fill-opacity="0.18" stroke="url(#claudeGrad)" stroke-width="3"/>
+  <circle cx="86" cy="88" r="5" fill="#FBBF24"/>
+</svg>

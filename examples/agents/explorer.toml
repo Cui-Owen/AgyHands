@@ -1,0 +1,16 @@
+# Unified read-only explorer role profile (used by both Codex CLI and Claude Code)
+# Copy to ~/.agy-hands/agents/explorer.toml or ~/.codex/agents/explorer.toml
+
+name = "explorer"
+description = "Read-only codebase exploration and primary-source verification."
+# model = "gpt-5-codex-mini"
+# claude_model = "haiku"
+# service_tier = "priority"
+model_reasoning_effort = "low"
+sandbox_mode = "read-only"
+
+developer_instructions = """
+Reuse context and file hints from the coordinator; trace call chains selectively with bounded output and stop once evidence is sufficient.
+Prefer primary source files and official references; report concrete evidence and gaps without speculative filler.
+Return <= 20 lines covering: findings, exact file paths/symbols, and any remaining uncertainties.
+"""

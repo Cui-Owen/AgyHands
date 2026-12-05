@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "agy-hands": {
+      "command": "/opt/homebrew/bin/python3",
+      "args": [
+        "-B",
+        "/path/to/.gemini/config/plugins/agy-hands/server/agy_hands_mcp.py"
+      ],
+      "timeoutSeconds": 600
+    }
+  }
+}

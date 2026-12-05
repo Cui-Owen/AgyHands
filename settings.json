@@ -1,0 +1,37 @@
+{
+  "default_backend": "auto",
+  "auto_order": ["codex", "claude"],
+  "cross_backend_fallback": false,
+  "defaults_from": "worker",
+  "codex": {
+    "cli_path": null,
+    "model": null,
+    "reasoning_effort": null,
+    "speed": null,
+    "cooldown_seconds": 1800,
+    "failover_on_quota": true,
+    "accounts": [
+      {
+        "id": "default",
+        "label": "Primary Codex",
+        "codex_home": "~/.codex"
+      }
+    ]
+  },
+  "claude": {
+    "cli_path": null,
+    "model": null,
+    "reasoning_effort": null,
+    "strict_mcp_config": true,
+    "no_chrome": true,
+    "cooldown_seconds": 1800,
+    "failover_on_quota": true,
+    "accounts": [
+      {
+        "id": "default",
+        "label": "Primary Claude",
+        "config_dir": "~/.claude"
+      }
+    ]
+  }
+}

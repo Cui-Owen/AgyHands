@@ -1,0 +1,18 @@
+{
+  "name": "agy-hands",
+  "displayName": "AgyHands",
+  "version": "1.0.0",
+  "description": "Antigravity as the Brain; local Codex CLI (multi-account quota failover) and Claude Code CLI as concurrent, verified Hands over pure stdio MCP.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Runze Cui",
+    "url": "https://github.com/Cui-Owen"
+  },
+  "homepage": "https://github.com/Cui-Owen/AgyHands",
+  "repository": "https://github.com/Cui-Owen/AgyHands",
+  "suggestedPrompts": [
+    "Check worker pool health across my Codex and Claude Code accounts",
+    "Run a parallel mixed batch: let Codex refactor module A and Claude review module B",
+    "Dispatch a read-only codebase audit with automatic quota failover"
+  ]
+}
